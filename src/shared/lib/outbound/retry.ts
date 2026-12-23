@@ -20,14 +20,21 @@ function secondsUntil(time: number, now: Date): number | undefined {
     : Math.max(0, Math.ceil(milliseconds / 1000));
 }
 
+// WHY: Date.parse moves a day that the month does not have, such as 31 February, into the next month.
+function parseExistingDate(text: string): number {
+  const time = Date.parse(text);
+  const day = Number(/\d+/.exec(text)?.[0]);
+  return new Date(time).getUTCDate() === day ? time : Number.NaN;
+}
+
 // WHY: Date.parse also reads texts such as "1.5" and "-5" as dates, and an asctime date, which
 // names no zone but is in UTC, in the timezone of the server.
 function parseHttpDate(text: string): number {
   if (ASCTIME_DATE.test(text)) {
-    return Date.parse(`${text} GMT`);
+    return parseExistingDate(`${text} GMT`);
   }
   return IMF_FIXDATE.test(text) || RFC_850_DATE.test(text)
-    ? Date.parse(text)
+    ? parseExistingDate(text)
     : Number.NaN;
 }
 

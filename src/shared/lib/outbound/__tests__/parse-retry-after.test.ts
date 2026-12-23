@@ -116,6 +116,41 @@ describe("parseRetryAfter", () => {
     });
   });
 
+  describe("on a day that the month may not have", () => {
+    it.each([
+      ["IMF-fixdate", "Sat, 31 Feb 2026 10:00:00 GMT"],
+      ["IMF-fixdate", "Fri, 31 Apr 2026 10:00:00 GMT"],
+      ["RFC 850", "Saturday, 31-Feb-26 10:00:00 GMT"],
+      ["RFC 850", "Friday, 31-Apr-26 10:00:00 GMT"],
+      ["asctime", "Sat Feb 31 10:00:00 2026"],
+      ["asctime", "Fri Apr 31 10:00:00 2026"],
+    ])("does not read a day that does not exist: %s, %s", (_format, value) => {
+      expect(
+        parseRetryAfter(value, new Date("2026-02-28T10:00:00.000Z")),
+      ).toBeUndefined();
+    });
+
+    it.each([
+      ["IMF-fixdate", "Tue, 29 Feb 2028 10:00:00 GMT"],
+      ["RFC 850", "Tuesday, 29-Feb-28 10:00:00 GMT"],
+      ["asctime", "Tue Feb 29 10:00:00 2028"],
+    ])("reads 29 February in a leap year: %s", (_format, value) => {
+      expect(parseRetryAfter(value, new Date("2028-02-29T09:59:00.000Z"))).toBe(
+        60,
+      );
+    });
+
+    it.each([
+      ["IMF-fixdate", "Sun, 29 Feb 2026 10:00:00 GMT"],
+      ["RFC 850", "Sunday, 29-Feb-26 10:00:00 GMT"],
+      ["asctime", "Sun Feb 29 10:00:00 2026"],
+    ])("does not read 29 February in another year: %s", (_format, value) => {
+      expect(
+        parseRetryAfter(value, new Date("2026-02-28T10:00:00.000Z")),
+      ).toBeUndefined();
+    });
+  });
+
   test.prop([fc.string()])(
     "returns whole seconds or nothing for any header",
     (value) => {
