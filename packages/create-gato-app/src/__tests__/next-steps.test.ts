@@ -61,6 +61,45 @@ describe("shellQuote", () => {
     expect(shellQuote(value)).toBe(expected);
   });
 
+  it.each([
+    ["my-app", "my-app"],
+    ["my app", "'my app'"],
+    ["it's", "'it''s'"],
+    ["", "''"],
+    ["a@b.co", "a@b.co"],
+    ["C:\\my-app", "C:\\my-app"],
+    ["C:\\my app", "'C:\\my app'"],
+    ["$HOME", "'$HOME'"],
+    ["%HOME%", "'%HOME%'"],
+    ["a,b", "'a,b'"],
+    ["it\u2019s", "'it\u2019\u2019s'"],
+    ["\u2018x\u201a\u201b", "'\u2018\u2018x\u201a\u201a\u201b\u201b'"],
+  ])("win32: %j gives %j", (value, expected) => {
+    expect(shellQuote(value, "win32")).toBe(expected);
+  });
+
+  test.prop(
+    [fc.string({ maxLength: 20 }).filter((value) => !value.includes("\u0000"))],
+    { numRuns: 40 },
+  )(
+    "win32: output is a safe word or a quoted string with every quote doubled",
+    (value) => {
+      const quoted = shellQuote(value, "win32");
+      if (!quoted.startsWith("'")) {
+        expect(quoted).toBe(value);
+        expect(quoted).toMatch(/^[A-Za-z0-9_./\\@+=:-]+$/);
+        return;
+      }
+      expect(quoted.endsWith("'")).toBe(true);
+      const inner = quoted.slice(1, -1);
+      const undoubled = inner.replace(/(['\u2018\u2019\u201a\u201b])\1/g, "");
+      expect(undoubled).not.toMatch(/['\u2018\u2019\u201a\u201b]/);
+      expect(inner.replace(/(['\u2018\u2019\u201a\u201b])\1/g, "$1")).toBe(
+        value,
+      );
+    },
+  );
+
   test.prop(
     [fc.string({ maxLength: 20 }).filter((value) => !value.includes("\u0000"))],
     { numRuns: 40 },
@@ -327,5 +366,35 @@ describe("nextSteps", () => {
     expect(steps).not.toContain(
       "Point DATABASE_URL in .env to your PostgreSQL, then:",
     );
+  });
+
+  it("win32: PowerShell quoting and a commit step without &&", () => {
+    expect(
+      nextSteps(
+        {
+          ...NOTHING_DONE,
+          dir: "it's my app",
+          profiles: ["my profile"],
+          adminEmail: "o'brien@example.com",
+        },
+        "win32",
+      ),
+    ).toEqual([
+      "cd 'it''s my app'",
+      "npm install",
+      "docker compose --profile 'my profile' up -d",
+      "npx prisma migrate dev --name init",
+      'git add -A; git commit -m "chore: initial commit"',
+      "npm run admin:create -- --email 'o''brien@example.com'",
+      "npm run dev",
+      OPEN_APP,
+    ]);
+  });
+
+  it("win32: a plain directory and profile stay unquoted", () => {
+    expect(nextSteps({ ...NOTHING_DONE, profiles: ["s3"] }, "win32")).toContain(
+      "docker compose --profile s3 up -d",
+    );
+    expect(nextSteps(NOTHING_DONE, "win32")[0]).toBe("cd my-app");
   });
 });

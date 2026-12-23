@@ -19,6 +19,10 @@ export type Outcome = {
 };
 
 const SAFE_WORD = /^[A-Za-z0-9_./@%+=:,-]+$/;
+// WHY: a bare "," builds an array in PowerShell, and PowerShell treats
+// U+2018–U+201B as single quotes, so they are doubled like "'" itself.
+const SAFE_WORD_WINDOWS = /^[A-Za-z0-9_./\\@+=:-]+$/;
+const POWERSHELL_SINGLE_QUOTES = /['\u2018\u2019\u201a\u201b]/g;
 const ADMIN_EMAIL_PLACEHOLDER = "you@example.com";
 const DATABASE_STEPS: Record<Exclude<OwnDatabase, "none">, string> = {
   configured: "Start your PostgreSQL (DATABASE_URL in .env), then:",
@@ -26,8 +30,19 @@ const DATABASE_STEPS: Record<Exclude<OwnDatabase, "none">, string> = {
 };
 export const MANUAL_COMMIT =
   'git add -A && git commit -m "chore: initial commit"';
+const MANUAL_COMMIT_WINDOWS =
+  'git add -A; git commit -m "chore: initial commit"';
 
-export function shellQuote(value: string): string {
+export function shellQuote(
+  value: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === "win32") {
+    if (SAFE_WORD_WINDOWS.test(value)) {
+      return value;
+    }
+    return `'${value.replace(POWERSHELL_SINGLE_QUOTES, (quote) => quote + quote)}'`;
+  }
   if (SAFE_WORD.test(value)) {
     return value;
   }
@@ -42,9 +57,9 @@ export function displayDir(cwd: string, projectDir: string): string {
   return path.startsWith("..") || isAbsolute(path) ? projectDir : path;
 }
 
-function composeUp(profiles: string[]): string {
+function composeUp(profiles: string[], platform: NodeJS.Platform): string {
   const flags = profiles
-    .map((profile) => `--profile ${shellQuote(profile)} `)
+    .map((profile) => `--profile ${shellQuote(profile, platform)} `)
     .join("");
   return `docker compose ${flags}up -d`;
 }
@@ -59,35 +74,38 @@ function openAppStep(outcome: Outcome): string {
   return `Open ${outcome.appUrl} and sign in as ${outcome.adminEmail} (the password is printed above)`;
 }
 
-function databaseStep(outcome: Outcome): string {
+function databaseStep(outcome: Outcome, platform: NodeJS.Platform): string {
   if (outcome.ownDatabase === "none") {
-    return composeUp(outcome.profiles);
+    return composeUp(outcome.profiles, platform);
   }
   return DATABASE_STEPS[outcome.ownDatabase];
 }
 
-export function nextSteps(outcome: Outcome): string[] {
+export function nextSteps(
+  outcome: Outcome,
+  platform: NodeJS.Platform = process.platform,
+): string[] {
   const steps: string[] = [];
   if (outcome.dir !== ".") {
-    steps.push(`cd ${shellQuote(outcome.dir)}`);
+    steps.push(`cd ${shellQuote(outcome.dir, platform)}`);
   }
   if (!outcome.installed) {
     steps.push("npm install");
   }
   if (!outcome.dockerUp && !outcome.migrated) {
-    steps.push(databaseStep(outcome));
+    steps.push(databaseStep(outcome, platform));
   }
   if (!outcome.migrated) {
     steps.push("npx prisma migrate dev --name init");
   }
   if (outcome.git && !outcome.committed) {
-    steps.push(MANUAL_COMMIT);
+    steps.push(platform === "win32" ? MANUAL_COMMIT_WINDOWS : MANUAL_COMMIT);
   }
   if (!outcome.adminCreated) {
     const email =
       outcome.adminEmail === null
         ? ADMIN_EMAIL_PLACEHOLDER
-        : shellQuote(outcome.adminEmail);
+        : shellQuote(outcome.adminEmail, platform);
     steps.push(`npm run admin:create -- --email ${email}`);
   }
   steps.push("npm run dev", openAppStep(outcome));
